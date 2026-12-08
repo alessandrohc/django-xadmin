@@ -77,12 +77,25 @@ class QuickFormPlugin(BaseAdminPlugin):
 		self.admin_view.change_form_template = 'xadmin/views/quick_form.html'
 		self.prefix = QuickFormPrefix(f'quickform-{self.opts.app_label}-{self.opts.model_name}')
 
+	@property
+	def is_field_post(self):
+		"""Envio (POST) com `_field`: o ramo que só pode gravar o que a tela normal grava (#9455)."""
+		return self.request.method == 'POST' and '_field' in self.request_params
+
+	def get_requested_fields(self):
+		"""Nomes do `_field`, sem o prefixo do formulário rápido."""
+		return self.prefix.clean(self.request_params['_field'].split(','))
+
 	def get_model_form(self, __, **kwargs):
-		if '_field' in self.request_params:
-			fields = self.request_params['_field'].split(',')
+		if self.is_field_post:
+			# o formulário normal da tela, inteiro, como a cadeia o monta para quem envia; a poda vem depois
+			# de construído (instance_forms), porque os construtores dos formulários esperam todos os campos
+			form = __()
+			form.prefix = self.prefix.resolve(self.request_params)
+		elif '_field' in self.request_params:
 			defaults = {
 				"form": self.admin_view.form,
-				"fields": self.prefix.clean(fields),
+				"fields": self.get_requested_fields(),
 				"formfield_callback": self.admin_view.formfield_for_dbfield,
 			}
 			form = modelform_factory(self.model, **defaults)
@@ -92,10 +105,41 @@ class QuickFormPlugin(BaseAdminPlugin):
 			form.prefix = str(self.prefix)
 		return form
 
+	def instance_forms(self):
+		"""Poda o formulário construído: os campos pedidos que ele tem e os obrigatórios fora do modelo.
+
+		O Django só grava o que está no `cleaned_data` (`construct_instance` e `_save_m2m`): o campo podado
+		fica como estava. O obrigatório fora do modelo (as senhas do cadastro de usuário) fica para o envio
+		ser validado como na tela normal; o não obrigatório fora do modelo sai, porque desmarcado mudaria o
+		registro.
+		"""
+		if not self.is_field_post:
+			return
+		form = self.admin_view.form_obj
+		requested = set(self.get_requested_fields())
+		model_fields = {field.name for field in self.opts.get_fields()}
+		self.allowed_fields = [name for name in form.fields if name in requested]
+		keep = set(self.allowed_fields)
+		keep.update(name for name, field in form.fields.items() if field.required and name not in model_fields)
+		for name in list(form.fields):
+			if name not in keep:
+				del form.fields[name]
+
+	def valid_forms(self, __):
+		if self.is_field_post and not self.allowed_fields:
+			# nenhum campo pedido é da tela: recusa sem chamar a cadeia, para os plugins de dentro (ex.: o
+			# Workflow do produto, que lê o cleaned_data do estado) não rodarem sobre o formulário vazio
+			form = self.admin_view.form_obj
+			form.is_valid()
+			form.add_error(None, _('None of the requested fields can be changed on this screen.'))
+			return False
+		return __()
+
 	def get_form_layout(self, __):
+		if self.is_field_post:
+			return Layout(*self.admin_view.form_obj.fields)
 		if '_field' in self.request_params:
-			fields = self.request_params['_field'].split(',')
-			return Layout(*self.prefix.clean(fields))
+			return Layout(*self.get_requested_fields())
 		return __()
 
 	def get_context(self, context):

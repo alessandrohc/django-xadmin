@@ -32,7 +32,8 @@ REMOVED_MSGIDS = (
 # entradas de cada django.po sem as 31 (antes: 302 nos catalogos comuns, 342 no pt_BR, 320 no zh_Hans)
 EXPECTED_ENTRIES = {
     'de_DE': 271, 'en': 271, 'es_MX': 271, 'eu': 271, 'id_ID': 271, 'ja': 271,
-    'lt': 271, 'nl_NL': 271, 'pl': 271, 'pt_BR': 311, 'ru_RU': 271, 'zh_Hans': 289,
+    # pt_BR: 311 do #9085 + 1 da recusa do formulário rápido (#9455)
+    'lt': 271, 'nl_NL': 271, 'pl': 271, 'pt_BR': 312, 'ru_RU': 271, 'zh_Hans': 289,
 }
 
 

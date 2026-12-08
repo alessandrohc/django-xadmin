@@ -490,6 +490,10 @@ msgstr "Alterar %s"
 msgid "Create New %s"
 msgstr "Criar novo %s"
 
+#: xadmin/plugins/quickform.py:134
+msgid "None of the requested fields can be changed on this screen."
+msgstr "Nenhum dos campos pedidos pode ser alterado nesta tela."
+
 #: xadmin/plugins/relfield.py:33 xadmin/plugins/topnav.py:36
 #, python-format
 msgid "Search %s"

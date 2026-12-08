@@ -110,3 +110,24 @@ class Note(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Gadget(models.Model):
+    """O admin de prova do formulário rápido (#9455): a tela normal limita o que se grava.
+
+    ``GadgetAdmin`` exclui ``hidden``, deixa ``locked`` só de leitura e só mostra ``tags`` na tela de
+    alterar; ``GadgetForm`` ajusta o ``name`` e exige o ``confirm`` (campo fora do modelo) só no
+    cadastro. O envio com ``_field`` não pode gravar o que a tela normal não grava.
+    """
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=100, blank=True, default='')
+    notes = models.CharField(max_length=100, blank=True, default='')
+    hidden = models.CharField(max_length=100, default='kept')
+    locked = models.CharField(max_length=100, default='kept')
+    tags = models.ManyToManyField(Tag, blank=True, related_name='+')
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return self.name
