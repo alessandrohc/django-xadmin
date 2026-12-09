@@ -11,7 +11,7 @@ def load_requirements(filename='requirements.txt'):
 
 setup(
 	name='xadmin',
-	version='5.0.1',
+	version='5.0.2',
 	description='Drop-in replacement of Django admin comes with lots of goodies, '
 	            'fully extensible with plugin support, pretty UI based on Twitter Bootstrap.',
 	long_description=open('README.rst', encoding='utf-8').read(),
