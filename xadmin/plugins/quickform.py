@@ -107,12 +107,13 @@ class QuickFormPlugin(BaseAdminPlugin):
 		return form
 
 	def instance_forms(self):
-		"""Poda o formulário construído: os campos pedidos que ele tem e os obrigatórios fora do modelo.
+		"""Poda o formulário construído: os campos pedidos que ele tem e os obrigatórios (no cadastro, todos; na alteração, só os de fora do modelo).
 
 		O Django só grava o que está no `cleaned_data` (`construct_instance` e `_save_m2m`): o campo podado
 		fica como estava. O obrigatório fora do modelo (as senhas do cadastro de usuário) fica para o envio
 		ser validado como na tela normal; o não obrigatório fora do modelo sai, porque desmarcado mudaria o
-		registro.
+		registro. No cadastro (#9489), o obrigatório do modelo que o `_field` não nomeia também fica: podado,
+		ele não seria validado nem construído e o registro nasceria sem o valor que a tela normal exige.
 		"""
 		if not self.is_field_post:
 			return
@@ -121,7 +122,11 @@ class QuickFormPlugin(BaseAdminPlugin):
 		model_fields = {field.name for field in self.opts.get_fields()}
 		self.allowed_fields = [name for name in form.fields if name in requested]
 		keep = set(self.allowed_fields)
-		keep.update(name for name, field in form.fields.items() if field.required and name not in model_fields)
+		# cadastro = sem objeto de origem (edit.py: `org_obj is None`); na alteração o objeto já tem o valor do
+		# obrigatório do modelo, então podá-lo não deixa o registro incompleto
+		is_add = self.admin_view.org_obj is None
+		keep.update(name for name, field in form.fields.items()
+					if field.required and (is_add or name not in model_fields))
 		for name in list(form.fields):
 			if name not in keep:
 				del form.fields[name]
