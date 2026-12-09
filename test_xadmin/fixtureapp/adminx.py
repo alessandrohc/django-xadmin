@@ -13,7 +13,7 @@ from xadmin.plugins.actions import BaseActionView
 from xadmin.sites import site
 from xadmin.views import BaseAdminPlugin  # noqa: F401  (keeps import order honest)
 
-from test_xadmin.fixtureapp.models import Author, Book, Gadget, Note, Ranked, RankedUuid, Tag
+from test_xadmin.fixtureapp.models import Author, Book, Gadget, Label, Note, Part, Ranked, RankedUuid, Tag
 from test_xadmin.fixtureapp.resources import BookResource
 
 
@@ -137,10 +137,24 @@ class GadgetForm(forms.ModelForm):
         return super().save(commit)
 
 
+class PartInline:
+    # inline do ``Gadget`` (#9245): só aparece a quem tem alguma permissão no ``Part`` (``inline.py:510-514``)
+    model = Part
+    extra = 1
+    style = 'tab'
+
+
+class LabelInline:
+    model = Label
+    extra = 1
+    style = 'tab'
+
+
 class GadgetAdmin:
     list_display = ('name',)
     form = GadgetForm
     readonly_fields = ('locked',)
+    inlines = [PartInline, LabelInline]
 
     def get_form_exclude(self):
         # ``tags`` só existe na tela de alterar: o caso do ``groups`` do usuário no produto (#9455, M19)

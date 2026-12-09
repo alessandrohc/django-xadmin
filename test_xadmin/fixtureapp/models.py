@@ -131,3 +131,32 @@ class Gadget(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Part(models.Model):
+    """Inline de ``GadgetAdmin`` (#9245): o que a tela de alterar do ``Gadget`` grava junto com ele.
+
+    O ``related_name`` dá o prefixo padrão da tela normal (``parts``); o formulário rápido usa o
+    ``quickformset-parts-<hash>``. Os testes do ``AC-9245-23`` a ``-27`` dão a cada ator uma permissão
+    diferente neste modelo (alterar, só ver, só adicionar, só excluir).
+    """
+    gadget = models.ForeignKey(Gadget, on_delete=models.CASCADE, related_name='parts')
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return self.label
+
+
+class Label(models.Model):
+    """Segundo inline de ``GadgetAdmin`` (#9245): o caso misto, em que o envio traz os dados de um inline e não os do outro."""
+    gadget = models.ForeignKey(Gadget, on_delete=models.CASCADE, related_name='labels')
+    text = models.CharField(max_length=50)
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return self.text

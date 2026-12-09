@@ -517,6 +517,24 @@ class InlineFormsetPlugin(BaseAdminPlugin):
 			inline_instances.append(inline)
 		return inline_instances
 
+	def _is_quick_field_change_post(self):
+		"""Envio do formulário rápido de alterar: POST com `_field` e `_ajax` na query e objeto existente (#9245).
+
+		É a mesma condição do ramo `_field` POST do `QuickFormPlugin` (`quickform.py`, `is_field_post`), lida do
+		request porque este plugin não alcança o outro.
+		"""
+		return (self.request.method == 'POST' and getattr(self.admin_view, 'org_obj', None) is not None and
+		        '_field' in self.request.GET and bool(self.request.GET.get('_ajax')))
+
+	def _inline_came(self, formset):
+		"""O POST traz dados do inline: alguma chave sob o prefixo resolvido ou sob o prefixo padrão da tela normal.
+
+		Olha o POST cru e não só o prefixo resolvido: sem chave `quickformset-<fk>-<hash>` o `QuickFormPrefix.resolve`
+		pode devolver um prefixo genérico (`parts-0`) para um inline enviado sob o prefixo padrão (`parts-`).
+		"""
+		prefixes = {formset.prefix, formset.get_default_prefix()} - {None, ''}
+		return any(key.startswith(f'{prefix}-') for key in self.request.POST for prefix in prefixes)
+
 	def instance_forms(self, ret):
 		self.formsets = []
 		for inline in self.inline_instances:
@@ -524,6 +542,11 @@ class InlineFormsetPlugin(BaseAdminPlugin):
 				self.formsets.append(inline.instance_form())
 			else:
 				self.formsets.append(self._get_detail_formset_instance(inline))
+		if self._is_quick_field_change_post():
+			# o `_field` não traz o ManagementForm do inline que não enviou: ligá-lo ao POST faria `valid_forms` dar
+			# falso e o objeto não ser gravado, com o `AjaxFormPlugin` ainda respondendo `success` (#9245). Sai da
+			# lista, para `valid_forms`, `save_related` e `admin_view.formsets` concordarem
+			self.formsets = [formset for formset in self.formsets if self._inline_came(formset)]
 		self.admin_view.formsets = self.formsets
 
 	def valid_forms(self, result):
