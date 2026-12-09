@@ -194,7 +194,13 @@ class QuickFormFormSetPlugin(BaseAdminPlugin):
 		return form
 
 	def get_formset_attrs(self, attrs):
-		"""Changes the default prefix to not conflict with the default form"""
+		"""Changes the default prefix to not conflict with the default form
+
+		O envio só é lido no formato ``quickformset-<campo>-<hash>``. Um inline enviado sob o prefixo
+		padrão da tela (``parts-``) não é lido: ``QuickFormPrefix.resolve`` cai no ramo genérico e devolve
+		o mesmo prefixo (``parts-0``) a todos os inlines, o conjunto reprova com o controle ausente e a
+		resposta ajax é ``error`` (``AjaxFormPlugin.get_response``), e não ``success`` (#9544).
+		"""
 		prefix = QuickFormPrefix(self.inlineformset_prefix + "-" + self.fk_prefix)
 		if self.request.method == "GET":
 			attrs['prefix'] = str(prefix)

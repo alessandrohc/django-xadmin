@@ -544,8 +544,9 @@ class InlineFormsetPlugin(BaseAdminPlugin):
 				self.formsets.append(self._get_detail_formset_instance(inline))
 		if self._is_quick_field_change_post():
 			# o `_field` não traz o ManagementForm do inline que não enviou: ligá-lo ao POST faria `valid_forms` dar
-			# falso e o objeto não ser gravado, com o `AjaxFormPlugin` ainda respondendo `success` (#9245). Sai da
-			# lista, para `valid_forms`, `save_related` e `admin_view.formsets` concordarem
+			# falso e o objeto não ser gravado, com o `AjaxFormPlugin` respondendo `error` por um inline que o envio
+			# nem trazia (#9245, #9544). Sai da lista, para `valid_forms`, `save_related` e `admin_view.formsets`
+			# concordarem
 			self.formsets = [formset for formset in self.formsets if self._inline_came(formset)]
 		self.admin_view.formsets = self.formsets
 

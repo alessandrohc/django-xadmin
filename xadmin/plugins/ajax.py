@@ -95,15 +95,40 @@ class AjaxFormPlugin(BaseAjaxPlugin):
 		if self.request.method.lower() != 'post':
 			return __()
 
-		result = {}
+		# chegar aqui num POST significa que a view não gravou nada (``ModelFormAdminView.post`` só grava
+		# com ``valid_forms()``, edit.py:334-348): o ``success`` sem olhar os inlines fazia quem enviava, e o
+		# diálogo do botão "+", achar que o registro foi criado quando um inline reprovava (#9544)
 		form = self.admin_view.form_obj
-		if form.is_valid():
-			result['result'] = 'success'
-		else:
-			result['result'] = 'error'
-			result['errors'] = JsonErrorDict(form.errors, form).as_json()
+		errors = []
+		if not form.is_valid():
+			errors.extend(JsonErrorDict(form.errors, form).as_json() or [])
+		errors.extend(self._inline_errors())
 
-		return self.render_response(result)
+		if errors:
+			return self.render_response({'result': 'error', 'errors': errors})
+		return self.render_response({'result': 'success'})
+
+	def _inline_errors(self):
+		"""Erros dos inlines ligados ao POST (``InlineFormsetPlugin.instance_forms``, inline.py:538-550).
+
+		O erro de campo sai com o ``id`` do input desenhado (o que o JS do diálogo procura); o erro do
+		conjunto (controle ausente, mínimo de linhas) sai sem campo, como o do formulário principal. A
+		linha marcada para exclusão fica de fora, como o Django a deixa fora da validade do conjunto
+		(django/forms/formsets.py:429-432).
+		"""
+		errors = []
+		for formset in getattr(self.admin_view, 'formsets', None) or ():
+			if not formset.is_bound:
+				continue
+			# o conjunto é validado aqui, antes de ler as linhas (o controle ausente só aparece depois disso)
+			non_form_errors = formset.non_form_errors()
+			for row in formset.forms:
+				if formset.can_delete and formset._should_delete_form(row):
+					continue
+				errors.extend(JsonErrorDict(row.errors, row).as_json() or [])
+			if non_form_errors:
+				errors.append({'id': NON_FIELD_ERRORS, 'name': NON_FIELD_ERRORS, 'errors': non_form_errors})
+		return errors
 
 
 class AjaxDetailPlugin(BaseAjaxPlugin):

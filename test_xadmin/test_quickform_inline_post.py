@@ -16,13 +16,23 @@ Comando (no ``docker-project/``):
         /opt/project/pyenv/bin/python runtests.py -v 2 test_xadmin.test_quickform_inline_post'
 
 O cliente é montado com ``raise_request_exception=False``: um 500 aparece como status, não como exceção.
+
+#9544: a resposta ajax do envio (``AjaxFormPlugin.get_response``) olhava só o formulário principal e dizia
+``success`` com um inline inválido, sem gravar. As classes ``QuickFormInlineErrorResponse*`` e
+``QuickFormDialog*`` provam que a resposta passa a ser ``error`` com os erros do inline (AC-9544-1, -2 e -4)
+e que o diálogo do botão "+" válido continua gravando (AC-9544-3).
 """
 import json
+from html.parser import HTMLParser
 
 from django.contrib.auth.models import Permission, User
 from django.test import Client, TestCase
 
 from test_xadmin.fixtureapp.models import Gadget, Label, Part
+# o cabeçalho ajax e o prefixo do formulário principal que o diálogo desenha já existem nestes módulos
+# (test_widget_type_select_escape.py:19 e test_quickform_field_post.py:26): importa só as constantes
+from test_xadmin.test_quickform_field_post import PREFIX_RE as DIALOG_PREFIX_RE
+from test_xadmin.test_widget_type_select_escape import AJAX as AJAX_HEADER
 
 ADD_URL = '/xadmin/xadmin_fixture/gadget/add/'
 QF_PARTS = 'quickformset-parts-ab12c'
@@ -200,7 +210,7 @@ class QuickFormChangeWithInlineDataTests(QuickFormInlineBase):
     """O que continua valendo quando o envio traz os dados dos inlines (e a tela normal)."""
 
     def test_normal_screen_change_saves_the_object_and_its_inlines(self):
-        """AC-9245-25: a tela normal de alterar grava o objeto, o ``Part`` editado, o novo e o ``Label``."""
+        """AC-9544-5: a tela normal de alterar grava o objeto, o ``Part`` editado, o novo e o ``Label``."""
         self._login(self.editor)
         data = {'name': 'screen', 'code': 'c-orig', 'notes': 'n-orig', 'keep_notes': 'on'}
         data.update(inline_data('parts', [
@@ -217,7 +227,7 @@ class QuickFormChangeWithInlineDataTests(QuickFormInlineBase):
         self.assertEqual([text for __, text in state['labels']], ['l1-edited'])
 
     def test_normal_screen_add_saves_the_object_and_its_inlines(self):
-        """AC-9245-25: a tela normal de adicionar grava o objeto e o ``Part`` novo."""
+        """AC-9544-5: a tela normal de adicionar grava o objeto e o ``Part`` novo."""
         self._login(self.add_actor)
         data = {'name': 'added', 'code': 'c-new', 'notes': '', 'confirm': 'yes'}
         data.update(inline_data('parts', [{'id': '', 'label': 'p-new'}]))
@@ -228,7 +238,7 @@ class QuickFormChangeWithInlineDataTests(QuickFormInlineBase):
         self.assertEqual([p.label for p in gadget.parts.all()], ['p-new'])
 
     def test_quickform_post_change_with_all_inline_data_saves_object_and_inlines(self):
-        """AC-9245-25: o `_field` de alterar que traz os dados de todos os inlines grava o objeto e os inlines."""
+        """AC-9544-5: o `_field` de alterar que traz os dados de todos os inlines grava o objeto e os inlines."""
         self._assert_screen_has_inlines(self.editor)
         data = {'name': 'with inlines'}
         data.update(self._both_inlines_data())
@@ -240,7 +250,7 @@ class QuickFormChangeWithInlineDataTests(QuickFormInlineBase):
         self.assertEqual([text for __, text in state['labels']], ['l1-edited'], msg='the Label was not saved')
 
     def test_quickform_post_add_with_all_inline_data_saves_object_and_inlines(self):
-        """AC-9245-25: o `_field` de adicionar que traz os dados de todos os inlines grava o objeto e os inlines."""
+        """AC-9544-5: o `_field` de adicionar que traz os dados de todos os inlines grava o objeto e os inlines."""
         self._login(self.add_actor)
         data = {'name': 'quick added', 'confirm': 'yes'}
         data.update(inline_data(QF_PARTS, [{'id': '', 'label': 'p-quick'}]))
@@ -447,3 +457,275 @@ class QuickFormInlineReinforcementTests(QuickFormInlineBase):
     # os mesmos auxiliares da classe de permissões (sem cópia)
     _edit_rows = QuickFormInlinePermissionTests._edit_and_add_rows
     _screen_post = QuickFormInlinePermissionTests._screen_post
+
+
+class DialogInputs(HTMLParser):
+    """Os ``input`` do diálogo como o ``serializeArray`` do navegador os envia (``quick-form.js:126``).
+
+    Só lê ``input`` (não ``select`` nem ``textarea``) e guarda um valor por nome: basta ao diálogo de ``Gadget``
+    de hoje (o ``tags`` é opcional); um diálogo com ``select`` obrigatório pede outro leitor.
+
+    Lê todo ``input`` com nome, sem a caixa ou o rádio desmarcado, e guarda o ``id`` de cada um: o teste compara
+    o identificador do erro com o que o diálogo desenhou.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+        self.ids = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag != 'input' or not attrs.get('name'):
+            return
+        if attrs.get('type') in ('checkbox', 'radio') and 'checked' not in attrs:
+            return
+        self.data[attrs['name']] = attrs.get('value', '')
+        self.ids[attrs['name']] = attrs.get('id')
+
+
+class QuickFormInlineErrorBase(QuickFormInlineBase):
+    """Auxiliares dos casos em que o envio ajax traz um inline que reprova (#9544)."""
+
+    def _entries(self, payload):
+        return payload.get('errors') or []
+
+    def _assert_error(self, payload):
+        """A resposta é ``error`` (e não ``success``), com a lista de erros."""
+        self.assertEqual(payload.get('result'), 'error', msg=f'the answer must be error, got: {payload}')
+        self.assertTrue(self._entries(payload), msg=f'the error answer must list the errors: {payload}')
+
+    def _assert_entry(self, payload, *, field_id=None, name=None, text=None):
+        """Há uma entrada de erro com o ``id`` (ou o ``name``) pedido e a mensagem (trecho) pedida."""
+        key, wanted = ('id', field_id) if field_id else ('name', name)
+        found = [e for e in self._entries(payload) if e.get(key) == wanted]
+        self.assertTrue(found, msg=f'no error entry with {key}={wanted!r}: {self._entries(payload)}')
+        if text:
+            self.assertIn(text, str(found[0].get('errors')), msg=f'wrong message for {wanted!r}: {found[0]}')
+
+    def _assert_nothing_saved(self, before_inlines):
+        self.assertEqual(self._gadget_name(), 'ORIGINAL', msg='the object was saved with an invalid inline')
+        self.assertEqual(self._inline_state(), before_inlines, msg='an inline changed')
+
+
+class QuickFormInlineErrorResponseTests(QuickFormInlineErrorBase):
+    """AC-9544-1: o envio ajax com inline inválido responde ``error`` com os erros dele, não ``success``.
+
+    Cada caso traz o controle positivo no mesmo teste: o mesmo envio com o inline válido grava e responde
+    ``success`` (o verde não pode valer por «nada gravou por outro motivo»).
+    """
+
+    def test_quickform_post_change_with_invalid_part_answers_error_with_its_errors(self):
+        """AC-9544-1: alterar com `_field` e os dois inlines (prefixo do formulário rápido), ``Part`` inválido: ``error``."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        data = {'name': 'invalid part'}
+        data.update(self._both_inlines_data(part_label='x' * 60))
+        payload = self._json(self._quick_change('name', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, field_id=f'id_{QF_PARTS}-0-label', text='at most 50 characters')
+        self._assert_nothing_saved(before)
+        # controle: o mesmo envio com o ``Part`` válido grava e responde success
+        data = {'name': 'valid part'}
+        data.update(self._both_inlines_data())
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual(self._gadget_name(), 'VALID PART', msg='control: the object must be saved')
+
+    def test_quickform_post_change_with_only_the_invalid_part_answers_error(self):
+        """AC-9544-1: alterar com `_field` e só o ``Part`` enviado (o ``Label`` sai pelo filtro do #9245), inválido: ``error``."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        rows = [{'id': self.part1.pk, 'gadget': self.gadget.pk, 'label': 'x' * 60},
+                {'id': self.part2.pk, 'gadget': self.gadget.pk, 'label': 'p2'}]
+        data = {'name': 'only part'}
+        data.update(inline_data(QF_PARTS, rows, initial=2))
+        payload = self._json(self._quick_change('name', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, field_id=f'id_{QF_PARTS}-0-label', text='at most 50 characters')
+        self._assert_nothing_saved(before)
+        # controle: com a linha válida grava
+        rows[0]['label'] = 'p1-edited'
+        data = {'name': 'only part ok'}
+        data.update(inline_data(QF_PARTS, rows, initial=2))
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual(dict(self._inline_state()['parts'])[self.part1.pk], 'p1-edited', msg='control: not saved')
+
+    def test_quickform_post_add_with_invalid_part_answers_error_and_creates_nothing(self):
+        """AC-9544-1: adicionar com `_field` e os dois inlines, ``Part`` inválido: ``error``, o objeto não é criado."""
+        self._login(self.add_actor)
+        data = {'name': 'bad add', 'confirm': 'yes'}
+        data.update(inline_data(QF_PARTS, [{'id': '', 'label': 'x' * 60}]))
+        data.update(inline_data(QF_LABELS, []))
+        payload = self._json(self.client.post(ADD_URL + '?_ajax=1&_field=name,confirm', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, field_id=f'id_{QF_PARTS}-0-label', text='at most 50 characters')
+        self.assertFalse(Gadget.objects.filter(name__iexact='bad add').exists(), msg='the object was created')
+        # controle: com a linha válida o objeto e o ``Part`` são criados
+        data.update(inline_data(QF_PARTS, [{'id': '', 'label': 'p-ok'}]))
+        payload = self._json(self.client.post(ADD_URL + '?_ajax=1&_field=name,confirm', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual([p.label for p in Gadget.objects.get(name='BAD ADD').parts.all()], ['p-ok'])
+
+    def test_quickform_post_change_without_the_inline_management_form_answers_error(self):
+        """AC-9544-1: o inline enviado sem o controle do conjunto de linhas: ``error`` com o erro do conjunto, sem campo."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        data = {'name': 'no management'}
+        # as linhas sob o prefixo do formulário rápido, sem ``TOTAL_FORMS``/``INITIAL_FORMS``
+        data.update({f'{QF_PARTS}-0-id': self.part1.pk, f'{QF_PARTS}-0-gadget': self.gadget.pk,
+                     f'{QF_PARTS}-0-label': 'p1-edited'})
+        payload = self._json(self._quick_change('name', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, name='__all__', text='ManagementForm')
+        self._assert_nothing_saved(before)
+        # controle: com o controle do conjunto o mesmo envio grava
+        data = {'name': 'with management'}
+        data.update(inline_data(QF_PARTS, [{'id': self.part1.pk, 'gadget': self.gadget.pk, 'label': 'p1-edited'},
+                                           {'id': self.part2.pk, 'gadget': self.gadget.pk, 'label': 'p2'}], initial=2))
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual(self._gadget_name(), 'WITH MANAGEMENT', msg='control: the object must be saved')
+
+    def test_quickform_post_change_with_invalid_main_form_and_inline_lists_both(self):
+        """AC-9544-1: o formulário principal e o inline reprovando juntos: a resposta traz os erros dos dois."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        data = {'name': ''}
+        data.update(self._both_inlines_data(part_label='x' * 60))
+        payload = self._json(self._quick_change('name', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, name='name', text='required')
+        self._assert_entry(payload, field_id=f'id_{QF_PARTS}-0-label', text='at most 50 characters')
+        self._assert_nothing_saved(before)
+        # controle: principal e inline válidos gravam
+        data = {'name': 'both ok'}
+        data.update(self._both_inlines_data())
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual(self._gadget_name(), 'BOTH OK', msg='control: the object must be saved')
+
+    def test_quickform_post_change_with_invalid_second_inline_lists_its_field(self):
+        """AC-9544-1: o ``Part`` válido e o ``Label`` (2º conjunto) inválido: a lista traz o campo do ``Label``."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        data = {'name': 'bad label'}
+        data.update(self._both_inlines_data(label_text='t' * 60))
+        payload = self._json(self._quick_change('name', data))
+        self._assert_error(payload)
+        self._assert_entry(payload, field_id=f'id_{QF_LABELS}-0-text', text='at most 50 characters')
+        self._assert_nothing_saved(before)
+        # controle: com o ``Label`` válido grava
+        data = {'name': 'good label'}
+        data.update(self._both_inlines_data())
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual([text for __, text in self._inline_state()['labels']], ['l1-edited'], msg='control: not saved')
+
+
+class QuickFormDialogTests(QuickFormInlineErrorBase):
+    """O diálogo do botão "+" de um modelo com inlines, enviado como o navegador o envia (AC-9544-2 e -3).
+
+    O GET traz o formulário com os inlines (#9538); o POST vai a ``request.path`` com o cabeçalho ajax, sem
+    ``_ajax`` na query, e com todos os campos que o diálogo desenha (``DialogInputs``).
+    """
+
+    def _open_dialog(self, actor):
+        self._login(actor)
+        response = self.client.get(ADD_URL, {'_ajax': '1'}, **AJAX_HEADER)
+        self.assertEqual(response.status_code, 200)
+        page = response.content.decode()
+        inputs = DialogInputs()
+        inputs.feed(page)
+        match = DIALOG_PREFIX_RE.search(page)
+        self.assertIsNotNone(match, msg='the dialog must draw the main form prefix')
+        label_name = next((n for n in inputs.data if n.startswith('quickformset-parts-') and n.endswith('-0-label')),
+                          None)
+        self.assertIsNotNone(label_name, msg='precondition: the dialog must draw the Part inline')
+        return inputs, match.group(1), label_name
+
+    def _dialog_post(self, inputs, prefix, name, label_name, label):
+        data = dict(inputs.data)
+        data[f'{prefix}-name'] = name
+        data[f'{prefix}-confirm'] = 'yes'
+        data[label_name] = label
+        return self.client.post(ADD_URL, data, **AJAX_HEADER)
+
+    def test_dialog_post_with_invalid_part_answers_error_with_the_id_the_dialog_draws(self):
+        """AC-9544-1, AC-9544-2: o diálogo com uma linha de inline inválida: ``error``, no ``id`` do input desenhado."""
+        inputs, prefix, label_name = self._open_dialog(self.add_actor)
+        drawn_id = inputs.ids[label_name]
+        self.assertTrue(drawn_id, msg='precondition: the drawn input must have an id')
+        payload = self._json(self._dialog_post(inputs, prefix, 'dlg bad', label_name, 'z' * 60))
+        self._assert_error(payload)
+        self._assert_entry(payload, field_id=drawn_id, text='at most 50 characters')
+        self.assertFalse(Gadget.objects.filter(name__iexact='dlg bad').exists(), msg='the object was created')
+        # controle: a mesma linha válida cria o objeto e o ``Part``
+        payload = self._json(self._dialog_post(inputs, prefix, 'dlg good', label_name, 'part-ok'))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual([p.label for p in Gadget.objects.get(name='DLG GOOD').parts.all()], ['part-ok'])
+
+    def test_dialog_post_with_empty_inlines_saves_the_object_and_answers_success(self):
+        """AC-9544-3: o diálogo com os inlines vazios (linha extra sem alteração) cria o objeto e responde ``success`` com ``obj_id``."""
+        inputs, prefix, label_name = self._open_dialog(self.add_actor)
+        payload = self._json(self._dialog_post(inputs, prefix, 'dlg empty', label_name, ''))
+        self.assertEqual(payload.get('result'), 'success', msg=str(payload))
+        gadget = Gadget.objects.get(pk=payload.get('obj_id'))
+        self.assertEqual(gadget.name, 'DLG EMPTY')
+        self.assertEqual(gadget.parts.count(), 0, msg='an empty extra row must not create a Part')
+
+    def test_dialog_post_with_a_filled_part_saves_the_object_and_the_part(self):
+        """AC-9544-3: o diálogo com a 1ª linha do ``Part`` preenchida e válida cria o objeto e o ``Part``, ``success`` com ``obj_id``."""
+        inputs, prefix, label_name = self._open_dialog(self.add_actor)
+        payload = self._json(self._dialog_post(inputs, prefix, 'dlg part', label_name, 'one-part'))
+        self.assertEqual(payload.get('result'), 'success', msg=str(payload))
+        gadget = Gadget.objects.get(pk=payload.get('obj_id'))
+        self.assertEqual([p.label for p in gadget.parts.all()], ['one-part'])
+
+
+class QuickFormDefaultPrefixTests(QuickFormInlineErrorBase):
+    """AC-9544-4: o inline sob o prefixo padrão da tela (``parts-``), que o formulário rápido não lê, responde ``error``."""
+
+    def test_quickform_post_change_with_a_part_row_under_the_default_prefix_answers_error(self):
+        """AC-9544-4: alterar com `_field` e uma linha do ``Part`` sob ``parts-``: ``error``, nada gravado."""
+        self._assert_screen_has_inlines(self.editor)
+        before = self._inline_state()
+        rows = [{'id': self.part1.pk, 'gadget': self.gadget.pk, 'label': 'p1-edited'}]
+        data = {'name': 'default prefix'}
+        data.update(inline_data('parts', rows, initial=1))
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'error', msg=f'the answer must be error, got: {payload}')
+        self._assert_nothing_saved(before)
+        # controle: a mesma linha no formato que o formulário rápido lê (``quickformset-…``) grava
+        data = {'name': 'quick prefix'}
+        data.update(inline_data(QF_PARTS, rows, initial=1))
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual(dict(self._inline_state()['parts'])[self.part1.pk], 'p1-edited', msg='control: not saved')
+
+    def test_quickform_post_add_with_a_part_row_under_the_default_prefix_answers_error(self):
+        """AC-9544-4: adicionar com `_field` e uma linha do ``Part`` sob ``parts-``: ``error``, o objeto não é criado."""
+        self._login(self.add_actor)
+        data = {'name': 'default add', 'confirm': 'yes'}
+        data.update(inline_data('parts', [{'id': '', 'label': 'p-ok'}]))
+        data.update(inline_data('labels', []))
+        payload = self._json(self.client.post(ADD_URL + '?_ajax=1&_field=name,confirm', data))
+        self.assertEqual(payload.get('result'), 'error', msg=f'the answer must be error, got: {payload}')
+        self.assertFalse(Gadget.objects.filter(name__iexact='default add').exists(), msg='the object was created')
+        # controle: no formato do formulário rápido o objeto e o ``Part`` são criados
+        data = {'name': 'quick add', 'confirm': 'yes'}
+        data.update(inline_data(QF_PARTS, [{'id': '', 'label': 'p-ok'}]))
+        data.update(inline_data(QF_LABELS, []))
+        payload = self._json(self.client.post(ADD_URL + '?_ajax=1&_field=name,confirm', data))
+        self.assertEqual(payload.get('result'), 'success', msg=f'control: {payload}')
+        self.assertEqual([p.label for p in Gadget.objects.get(name='QUICK ADD').parts.all()], ['p-ok'])
+
+    def test_quickform_post_change_with_only_the_default_prefix_control_keeps_saving(self):
+        """AC-9544-4 (controle): só o controle do conjunto sob ``parts-``, sem linha, é lido e grava (o critério não o alcança)."""
+        self._assert_screen_has_inlines(self.editor)
+        data = {'name': 'control only'}
+        data.update(inline_data('parts', [], initial=0))
+        payload = self._json(self._quick_change('name', data))
+        self.assertEqual(payload.get('result'), 'success', msg=str(payload))
+        self.assertEqual(self._gadget_name(), 'CONTROL ONLY', msg='the named field must be saved')
