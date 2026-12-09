@@ -691,12 +691,14 @@ class AdminSite:
 		from django.views.i18n import JavaScriptCatalog
 		# Gives plugins the ability to add your translation scripts.
 		packages = getattr(settings, 'XADMIN_I18N_JAVASCRIPT_PACKAGES', [])
-		try:
-			packages.extend(['django.contrib.admin',
-			                 'xadmin'])
-		except AttributeError:
+		# a lista do setting é de todo o processo: estendê-la aqui a fazia crescer dois itens a cada
+		# pedido e o catálogo ficava mais caro a cada acesso (#8418). A conferência continua sendo
+		# pela presença do extend (tupla, texto e None recusados; UserList aceita), e a lista
+		# entregue ao catálogo é uma cópia nova a cada pedido.
+		if not hasattr(packages, 'extend'):
 			raise ImproperlyConfigured('Expected list type as attribute '
 			                           'in "XADMIN_I18N_JAVASCRIPT_PACKAGES"')
+		packages = [*packages, 'django.contrib.admin', 'xadmin']
 		return JavaScriptCatalog.as_view(packages=packages)(request)
 
 	def init(self):
