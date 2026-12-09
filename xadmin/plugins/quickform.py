@@ -11,6 +11,7 @@ from django.forms.models import modelform_factory
 from django.template.loader import render_to_string
 from django.utils.encoding import force_bytes
 from django.utils.functional import cached_property
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django.core.exceptions import FieldDoesNotExist
@@ -250,7 +251,9 @@ class RelatedFieldWidgetWrapper(forms.Widget):
 		self.widget.choices = self.choices
 		output = []
 		output.extend(['<div class="d-flex align-items-start input-group quick-form-field">'])
-		output.extend(['<div class="flex-grow-1 mr-2" id="id_%s_wrap_container">' % name,
+		# o nome (vindo do formulário ou do parâmetro de URL `_field_inline_`) é o único texto solto
+		# escrito num atributo: passa por format_html para sair escapado (#9490)
+		output.extend([format_html('<div class="flex-grow-1 mr-2" id="id_{}_wrap_container">', name),
 		               self.widget.render(name, value, attrs=attrs, **kwargs), '</div>'])
 		if self.change_url:
 			refresh_url = self.rel_change_url
@@ -285,6 +288,10 @@ class RelatedFieldWidgetWrapper(forms.Widget):
 		if extra_output := self.render_extra_output(name, value, attrs=attrs, **kwargs):
 			output.extend(extra_output)
 		output.extend(['</div>'])
+		# a junção em mark_safe é segura porque cada pedaço já vem seguro: os literais do código, o abridor
+		# do bloco (format_html, com o nome escapado), o widget de dentro (que escapa o que escreve), os
+		# botões (render_to_string, com escape automático) e o que render_extra_output devolve, que a
+		# extensão entrega já marcado como seguro
 		return mark_safe(''.join(output))
 
 	def build_attrs(self, extra_attrs=None, **kwargs):
