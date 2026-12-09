@@ -1,6 +1,5 @@
 # coding=utf-8
 import operator
-import urllib.parse
 from functools import reduce
 
 from django.contrib.admin.utils import get_fields_from_path
@@ -195,7 +194,8 @@ class FilterPlugin(BaseAdminPlugin):
 		if isinstance(queryset, models.QuerySet) and lookup_params:
 			queryset = self._fsearch_url_params(queryset, lookup_params)
 
-		query = urllib.parse.unquote_plus(self.request.GET.get(SEARCH_VAR, ''))
+		# o request.GET já vem decodificado: decodificar de novo trocava `%41` por `A` e `+` por espaço (#9371)
+		query = self.request.GET.get(SEARCH_VAR, '')
 
 		# Apply keyword searches.
 		def construct_search(field_name):
