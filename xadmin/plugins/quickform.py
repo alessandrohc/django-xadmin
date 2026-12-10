@@ -20,7 +20,7 @@ from xadmin.filters import SEARCH_VAR
 from xadmin.layout import Layout
 from xadmin.sites import site
 from xadmin.util import get_model_from_relation, is_ajax, vendor
-from xadmin.views import BaseAdminPlugin, ModelFormAdminView
+from xadmin.views import BaseAdminPlugin, CreateAdminView, ModelFormAdminView
 
 QUICKFORM_0_VAR = "_qfrm0"
 
@@ -330,6 +330,43 @@ class QuickAddBtnPlugin(BaseAdminPlugin):
 	def init_request(self, *args, **kwargs):
 		return self.quick_addbtn_enabled
 
+	def add_screen_accepts_user(self, model):
+		"""Diz se a tela de adicionar do `model` aceita o usuário (#9487), a mesma decisão que a própria tela toma.
+
+		A tela recusa por falta da permissão ou porque o admin não permite adicionar (`remove_permissions`,
+		`has_add_permission` sobrescrito): `CreateAdminView.init_request` chama `has_add_permission()`
+		(edit.py:426-427; base.py:746-747). A classe mesclada é instanciada SEM `setup`: o `setup` roda
+		`init_request` (que levanta PermissionDenied a quem a tela recusa) e o `prepare_form`, que volta a chamar
+		este plugin por campo. `user` e `request` vão na INSTÂNCIA (o `__init__` já define `opts`, base.py:637), nunca na classe, porque a classe
+		mesclada é compartilhada pelo cache do site (sites.py:522-537). Resultado guardado por modelo na instância
+		do plugin: uma conferência por modelo, não por campo.
+
+		Limite: sem `setup`, os plugins da view de adicionar não rodam; só vale a decisão do admin. O
+		`LityPlugin` do plus_base troca `has_add_permission` da view no `setup` (xplugins/lity.py:95-97), o que
+		aqui não é visto (a URL do diálogo do "+" não leva `lity=1`, então nenhum caso conhecido quebra).
+		"""
+		cache = self.__dict__.setdefault('_add_screen_accepts', {})
+		if model not in cache:
+			view = self.admin_site.get_view_class(CreateAdminView, self.admin_site.get_registry(model))()
+			view.user, view.request = self.user, self.request
+			cache[model] = bool(view.has_add_permission())
+		return cache[model]
+
+	def get_refresh_add_url(self):
+		"""Endereço que o "+" usa para atualizar o campo depois de salvar um item novo (#9487).
+
+		A tela de adicionar do modelo da tela, como sempre; mas ela responde 403 a quem recusa, e o campo ficaria sem o
+		item novo, sem aviso. Nesse caso, no formulário principal de um objeto do modelo da tela que o usuário pode
+		alterar, usa-se a tela de alterar dele, que devolve o mesmo campo (o botão de alterar já a usa). A linha de
+		inline fica de fora (tem `parent_model` e o objeto da tela é o do pai: o endereço de alterar pediria o registro
+		errado); ali, e sem objeto, o endereço segue o de adicionar.
+		"""
+		instance = getattr(self.admin_view, "org_obj", None)
+		if (not hasattr(self.admin_view, 'parent_model') and isinstance(instance, self.model) and
+				self.has_model_perm(self.model, 'change') and not self.add_screen_accepts_user(self.model)):
+			return self.get_model_url(self.model, 'change', instance.pk)
+		return self.get_model_url(self.model, 'add')
+
 	def formfield_for_dbfield(self, formfield, db_field, **kwargs):
 		if db_field.name in self.quick_addbtn_fields_exclude or \
 				isinstance(db_field, self.quick_addbtn_db_fields_exclude):
@@ -340,9 +377,11 @@ class QuickAddBtnPlugin(BaseAdminPlugin):
 			rel_model = get_model_from_relation(db_field)
 			if rel_model in self.admin_site._registry:
 				add_url = rel_add_url = change_url = rel_change_url = None
-				if self.has_model_perm(rel_model, 'add'):
+				# o "+" abre a tela de adicionar do modelo relacionado num diálogo: só é desenhado se ela aceita o usuário
+				# (a permissão dele primeiro, que é barata)
+				if self.has_model_perm(rel_model, 'add') and self.add_screen_accepts_user(rel_model):
 					add_url = self.get_model_url(rel_model, 'add')
-					rel_add_url = self.get_model_url(self.model, 'add')
+					rel_add_url = self.get_refresh_add_url()
 				# Configure the editing of foreign key data
 				if (self.has_model_perm(rel_model, 'change') and
 						isinstance(db_field, models.ForeignKey) and

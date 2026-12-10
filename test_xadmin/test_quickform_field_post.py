@@ -156,7 +156,7 @@ class QuickFormFieldPostTests(TestCase):
                 self.assertEqual(self._state(gadget), before_state, msg=f'{label}: the object changed')
 
     def test_quickform_get_refresh_on_add_returns_change_only_m2m(self):
-        """AC-9455-3: o GET ajax de refresh à tela de adicionar devolve o M2M que só a de alterar tem, selecionado."""
+        """AC-9487-8: o GET ajax de refresh à tela de adicionar devolve o M2M que só a de alterar tem, selecionado."""
         ids = [str(self.tag_a.pk), str(self.tag_b.pk)]
         response = self.client.get(ADD_URL, {'_field': 'tags', 'tags': ','.join(ids)},
                                    HTTP_X_REQUESTED_WITH='XMLHttpRequest')

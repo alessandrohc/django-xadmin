@@ -13,7 +13,8 @@ from xadmin.plugins.actions import BaseActionView
 from xadmin.sites import site
 from xadmin.views import BaseAdminPlugin  # noqa: F401  (keeps import order honest)
 
-from test_xadmin.fixtureapp.models import Author, Book, Gadget, Label, Note, Part, Ranked, RankedUuid, Tag
+from test_xadmin.fixtureapp.models import (Author, Book, Crate, Gadget, Label, Note, Part, Ranked, RankedUuid, Slot, Tag,
+                                          Vault)
 from test_xadmin.fixtureapp.resources import BookResource
 
 
@@ -165,3 +166,41 @@ class GadgetAdmin:
 
 
 site.register(Gadget, GadgetAdmin)
+
+
+class VaultAdmin:
+    list_display = ('name',)
+    # o admin que não permite adicionar a ninguém (#9487), como o de comentários e os do `plus_elfinder`: a tela de
+    # adicionar dele responde 403 até ao superusuário (`edit.py:426-427`, `base.py:746-747`)
+    remove_permissions = ['add']
+
+
+class SlotInline:
+    # inline de outro modelo, com um campo de relação que recusa (`vault`) e outro que aceita (`tag`) (#9487)
+    model = Slot
+    extra = 1
+    style = 'tab'
+
+
+class CrateChildInline:
+    # o inline do mesmo modelo do pai: o objeto da tela (o pai) é um `Crate`, como o da linha (#9487)
+    model = Crate
+    fk_name = 'parent'
+    extra = 1
+    style = 'tab'
+
+
+class CrateAdmin:
+    list_display = ('name',)
+    inlines = [SlotInline, CrateChildInline]
+    # o botão de alterar do campo `tag` (#9487): o endereço de atualização dele é o da tela de alterar do `Crate`
+    quick_changebtn_db_fields = ('tag',)
+
+
+class SlotAdmin:
+    list_display = ('crate',)
+
+
+site.register(Vault, VaultAdmin)
+site.register(Crate, CrateAdmin)
+site.register(Slot, SlotAdmin)

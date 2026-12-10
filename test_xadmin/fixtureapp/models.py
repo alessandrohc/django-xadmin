@@ -160,3 +160,50 @@ class Label(models.Model):
 
     def __str__(self):
         return self.text
+
+
+class Vault(models.Model):
+    """Modelo relacionado cujo admin não permite adicionar a ninguém (#9487), como os de comentários e de diretórios do produto.
+
+    ``VaultAdmin.remove_permissions = ['add']``: a tela de adicionar dele responde 403 até ao superusuário, então o
+    botão "+" de um campo que aponta para cá não pode ser desenhado.
+    """
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return self.name
+
+
+class Crate(models.Model):
+    """Modelo da tela do botão "+" por permissão (#9487): um campo para o modelo que recusa adicionar e outro para o que aceita.
+
+    ``vault`` aponta para o ``Vault`` (admin sem a permissão de adicionar) e ``tag`` para o ``Tag`` (aceita); ``tag`` está
+    entre os campos de alteração rápida do ``CrateAdmin``. ``parent`` deixa o ``Crate`` ser inline dele mesmo (o inline
+    do mesmo modelo do pai) e ``Slot`` é o inline de outro modelo.
+    """
+    name = models.CharField(max_length=100)
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.CASCADE, related_name='children')
+    vault = models.ForeignKey(Vault, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    tag = models.ForeignKey(Tag, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return self.name
+
+
+class Slot(models.Model):
+    """Inline de ``CrateAdmin`` (#9487): a linha tem campos de relação para um modelo que recusa e para um que aceita."""
+    crate = models.ForeignKey(Crate, on_delete=models.CASCADE, related_name='slots')
+    vault = models.ForeignKey(Vault, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    tag = models.ForeignKey(Tag, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        app_label = 'xadmin_fixture'
+
+    def __str__(self):
+        return 'slot %s' % self.pk
